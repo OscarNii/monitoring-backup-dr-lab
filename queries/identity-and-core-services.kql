@@ -1,0 +1,39 @@
+// Identity and core services — Monitoring, Backup & DR Lab (fictional hotel)
+// Designed/documented queries. Assumes DCR collection of Windows Event Logs
+// from domain controllers / core servers into the Event table.
+
+// M06/M08/M09: AD, DNS, DHCP service errors on core servers, last 24h
+Event
+| where TimeGenerated > ago(24h)
+| where EventLevelName in ("Error", "Critical")
+| where Source in ("Microsoft-Windows-ActiveDirectory_DomainService",
+                   "Microsoft-Windows-DNS-Server-Service",
+                   "Microsoft-Windows-DHCP-Server",
+                   "Microsoft-Windows-GroupPolicy",
+                   "NTDS", "DNS", "DHCPServer")
+| summarize Errors = count() by Computer, Source, EventID, bin(TimeGenerated, 1h)
+| order by TimeGenerated desc
+
+// M10: Group Policy processing errors by computer, last 7 days
+Event
+| where TimeGenerated > ago(7d)
+| where Source == "Microsoft-Windows-GroupPolicy"
+| where EventLevelName in ("Error", "Warning")
+| summarize Events = count() by Computer, EventID
+| order by Events desc
+
+// Account lockout pattern (possible password-spray or stale service credential)
+// SecurityEvent requires the relevant audit policy + DCR security collection.
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where EventID == 4740
+| summarize Lockouts = count() by TargetAccount, CallerComputerName
+| where Lockouts >= 3
+| order by Lockouts desc
+
+// M24 support: break-glass / privileged sign-in review belongs in Entra ID
+// sign-in logs (SigninLogs table, requires Entra diagnostic settings):
+// SigninLogs
+// | where TimeGenerated > ago(7d)
+// | where UserPrincipalName has "breakglass"
+// | project TimeGenerated, UserPrincipalName, IPAddress, ResultType

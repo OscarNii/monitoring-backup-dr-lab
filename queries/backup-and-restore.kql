@@ -1,0 +1,36 @@
+// Backup and restore — Monitoring, Backup & DR Lab (fictional hotel)
+// Designed/documented queries. Assumes Recovery Services vault diagnostic
+// settings / backup reporting tables flowing into Log Analytics
+// (AddonAzureBackupJobs and related tables; exact schema per vault config).
+
+// M20: failed backup jobs, last 24h
+AddonAzureBackupJobs
+| where TimeGenerated > ago(24h)
+| where JobStatus == "Failed"
+| project TimeGenerated, BackupItemUniqueId, JobOperation, JobFailureCode, JobStatus
+| order by TimeGenerated desc
+
+// M21: protected items with no successful backup in 26 hours
+AddonAzureBackupJobs
+| where TimeGenerated > ago(7d)
+| where JobStatus == "Completed"
+| summarize LastSuccess = max(TimeGenerated) by BackupItemUniqueId
+| where LastSuccess < ago(26h)
+| order by LastSuccess asc
+
+// Weekly success rate per operation (management evidence view)
+AddonAzureBackupJobs
+| where TimeGenerated > ago(7d)
+| summarize Total = count(), Failed = countif(JobStatus == "Failed")
+    by JobOperation, bin(TimeGenerated, 1d)
+| extend SuccessRatePct = round(100.0 * (Total - Failed) / Total, 1)
+| order by TimeGenerated desc
+
+// Restore operations, last 90 days (restore-test freshness cross-check, M22)
+// Note: the authoritative restore-test record is templates/restore-test-evidence.md;
+// this query only corroborates that restore jobs actually ran.
+AddonAzureBackupJobs
+| where TimeGenerated > ago(90d)
+| where JobOperation has "Restore"
+| summarize LastRestore = max(TimeGenerated), RestoreJobs = count() by BackupItemUniqueId
+| order by LastRestore asc

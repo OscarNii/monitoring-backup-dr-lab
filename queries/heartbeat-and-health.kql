@@ -1,0 +1,40 @@
+// Heartbeat and health — Monitoring, Backup & DR Lab (fictional hotel)
+// Designed/documented queries for the Log Analytics workspace in infra/main.bicep.
+// Tables assume Azure Monitor Agent + Data Collection Rules (Heartbeat, Perf).
+
+// M01: Tier 0/1 servers with no heartbeat in the last 10 minutes
+Heartbeat
+| where TimeGenerated > ago(1h)
+| summarize LastHeartbeat = max(TimeGenerated) by Computer
+| where LastHeartbeat < ago(10m)
+| order by LastHeartbeat asc
+
+// Heartbeat availability per computer, last 24h (workbook RAG source)
+Heartbeat
+| where TimeGenerated > ago(24h)
+| summarize Heartbeats = count() by Computer, bin(TimeGenerated, 1h)
+| order by Computer asc, TimeGenerated asc
+
+// M02/M03: sustained CPU / memory pressure (tune after a 2-week baseline)
+Perf
+| where TimeGenerated > ago(1h)
+| where (ObjectName == "Processor" and CounterName == "% Processor Time")
+     or (ObjectName == "Memory" and CounterName == "% Committed Bytes In Use")
+| summarize AvgValue = avg(CounterValue) by Computer, ObjectName, CounterName, bin(TimeGenerated, 15m)
+| where AvgValue > 85
+| order by TimeGenerated desc
+
+// M04: disks below 15% free (static threshold — absolute limit)
+Perf
+| where TimeGenerated > ago(30m)
+| where ObjectName == "LogicalDisk" and CounterName == "% Free Space"
+| summarize FreePct = avg(CounterValue) by Computer, InstanceName
+| where FreePct < 15
+| order by FreePct asc
+
+// Capacity trend: disk free % over 14 days, for growth-rate forecasting
+Perf
+| where TimeGenerated > ago(14d)
+| where ObjectName == "LogicalDisk" and CounterName == "% Free Space"
+| summarize FreePct = avg(CounterValue) by Computer, InstanceName, bin(TimeGenerated, 1d)
+| order by Computer asc, InstanceName asc, TimeGenerated asc
